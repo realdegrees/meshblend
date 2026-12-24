@@ -420,6 +420,15 @@ Shader "Hidden/MeshBlend"
             return (to - from) * (hasAhead && hasBehind ? 0.5 : 1.0);
         }
 
+        // Pixels from a seam within which a surface at this distance can take anything from it: the widest band at its
+        // raggedest, or the occlusion's reach where that is wider, with the seam as much nearer to the camera as it can be.
+        float SearchPixels(float eyeDepth)
+        {
+            float metres = max(max(_MeshBlendBand.x, _MeshBlendBand.y) * (1.0 + _MeshBlendShape.y),
+                _MeshBlendExtra.y < 1.0 ? _MeshBlendExtra.z : 0.0);
+            return metres * _MeshBlendBand.z / max(eyeDepth - metres, 0.1 * eyeDepth) + 2.0 * MIN_BAND_PIXELS;
+        }
+
         uint4 FragFlood(Varyings input) : SV_Target
         {
             int2 p = int2(input.positionCS.xy);
@@ -427,6 +436,30 @@ Shader "Hidden/MeshBlend"
             uint layers = SurfaceAt(p);
             if (GroupOf(layers) == NO_GROUP) return best;
             uint edge = best.w & EDGE_PIXEL;
+
+            // The steps from the search distance down to one reach twice that far together, so a longer one brings a pixel
+            // nothing it can use.
+            float raw = RawDepthAt(p);
+            float eyeDepth = EyeDepth(raw);
+            if (_MeshBlendStep > SearchPixels(eyeDepth) || eyeDepth > _MeshBlendShape.w) return best;
+
+            uint id = IdOf(layers);
+            float reach = _MeshBlendBand.w * _MeshBlendBand.w;
+            uint4 candidates[8];
+            bool found = false;
+            int i;
+            [unroll]
+            for (i = 0; i < 8; i++)
+            {
+                int2 q = p + Neighbours[i] * _MeshBlendStep;
+                uint4 candidate = Inside(q) ? _MeshBlendSeams.Load(int3(q, 0)) : uint4(NO_SEAM, NO_SEAM, 0u, 0u);
+                float2 onScreen = float2(candidate.xy) - float2(p);
+                if (candidate.z == id || all(candidate.xy == best.xy) || dot(onScreen, onScreen) > reach)
+                    candidate.x = NO_SEAM;
+                candidates[i] = candidate;
+                found = found || candidate.x != NO_SEAM;
+            }
+            if (!found) return best;
 
             // Nearest is nearest in the world, not on screen: the band is measured in the world, and on a surface seen
             // at a slant one pixel row spans far more of it than one column, so the seam pixel nearest on screen can
@@ -439,25 +472,19 @@ Shader "Hidden/MeshBlend"
             // several columns to the side as often as straight below, and everything worked out per seam pixel changed
             // in steps along the seam. The steps come from the depths of the neighbours on the same surface, not from
             // its normal: a normal map tilts a plane seen low far enough to put the seam beyond its horizon.
-            uint id = IdOf(layers);
-            float raw = RawDepthAt(p);
             float3 here = WorldAt(p, raw);
             float3 stepX = SurfaceStep(p, int2(1, 0), id, raw, here);
             float3 stepY = SurfaceStep(p, int2(0, 1), id, raw, here);
             float2 toBest = float2(best.xy) - float2(p);
             float3 bestOffset = stepX * toBest.x + stepY * toBest.y;
             float bestDistance = best.x == NO_SEAM ? 1e20 : dot(bestOffset, bestOffset);
-            float reach = _MeshBlendBand.w * _MeshBlendBand.w;
 
             [unroll]
-            for (int i = 0; i < 8; i++)
+            for (i = 0; i < 8; i++)
             {
-                int2 q = p + Neighbours[i] * _MeshBlendStep;
-                if (!Inside(q)) continue;
-                uint4 candidate = _MeshBlendSeams.Load(int3(q, 0));
-                if (candidate.x == NO_SEAM || candidate.z == id) continue;
+                uint4 candidate = candidates[i];
+                if (candidate.x == NO_SEAM) continue;
                 float2 onScreen = float2(candidate.xy) - float2(p);
-                if (dot(onScreen, onScreen) > reach) continue;
                 float3 candidateOffset = stepX * onScreen.x + stepY * onScreen.y;
                 float candidateDistance = dot(candidateOffset, candidateOffset);
                 if (candidateDistance < bestDistance)
@@ -611,6 +638,9 @@ Shader "Hidden/MeshBlend"
 
             float raw = RawDepthAt(p);
             float eyeDepth = EyeDepth(raw);
+            // The contact reaches up to twice the band along the seam's line from its seam pixel, see fullPiece below.
+            if (eyeDepth > _MeshBlendShape.w
+                || distance(float2(p), float2(seam.xy)) > 2.5 * SearchPixels(eyeDepth)) return false;
             uint ownSurface = SurfaceAt(p);
             uint ownId = IdOf(ownSurface);
             float3 ownAtSeam;

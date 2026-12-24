@@ -36,10 +36,10 @@ itself.
 https://github.com/realdegrees/meshblend.git?path=Packages/com.realdegrees.meshblend
 ```
 
-Append `#v1.0.0` (any version tag) to pin a version. Or add it to `Packages/manifest.json`:
+Append `#v1.0.2` (any version tag) to pin a version. Or add it to `Packages/manifest.json`:
 
 ```json
-"com.realdegrees.meshblend": "https://github.com/realdegrees/meshblend.git?path=Packages/com.realdegrees.meshblend#v1.0.0"
+"com.realdegrees.meshblend": "https://github.com/realdegrees/meshblend.git?path=Packages/com.realdegrees.meshblend#v1.0.2"
 ```
 
 **Demo.** The package ships a demo scene as a sample: the same rock cluster on grass, dirt and sand, with CC0
